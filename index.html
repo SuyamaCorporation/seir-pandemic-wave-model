@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SEIRパンデミック波モデル シミュレーション</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background: #0f1117; }
+  #canvas { display: block; border-radius: 8px; background: #0d1117; }
+  .slider-row { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
+  .slider-row label { width: 130px; font-size: 12px; color: #9ca3af; line-height: 1.3; }
+  .slider-row input[type=range] { flex: 1; accent-color: #3b82f6; }
+  .slider-row .val { width: 48px; text-align: right; font-size: 12px; color: #e2e8f0; font-family: monospace; }
+  .legend-dot { width: 12px; height: 12px; border-radius: 50%; display: inline-block; }
+  .stat-card { background: #1a2035; border-radius: 8px; padding: 10px 14px; }
+</style>
+</head>
+<body class="min-h-screen text-white">
+<div class="max-w-5xl mx-auto p-4">
+  <h1 class="text-2xl font-bold text-center mb-1 text-blue-300">SEIRパンデミック波モデル</h1>
+  <p class="text-center text-gray-400 text-sm mb-4">感受性・潜伏・感染者・回復者の拡張パンデミックシミュレーション</p>
+
+  <div class="flex flex-col lg:flex-row gap-4">
+    <!-- Graph area -->
+    <div class="flex-1">
+      <canvas id="canvas" width="620" height="380" aria-label="SEIRモデル グラフ描画エリア"></canvas>
+
+      <!-- Legend -->
+      <div class="flex flex-wrap gap-4 mt-3 justify-center">
+        <div class="flex items-center gap-2"><span class="legend-dot" style="background:#60a5fa"></span><span class="text-sm text-blue-300">S 感受性 <span id="legS">-</span></span></div>
+        <div class="flex items-center gap-2"><span class="legend-dot" style="background:#fbbf24"></span><span class="text-sm text-yellow-300">E 潜伏 <span id="legE">-</span></span></div>
+        <div class="flex items-center gap-2"><span class="legend-dot" style="background:#f87171"></span><span class="text-sm text-red-300">I 感染 <span id="legI">-</span></span></div>
+        <div class="flex items-center gap-2"><span class="legend-dot" style="background:#34d399"></span><span class="text-sm text-green-300">R 回復 <span id="legR">-</span></span></div>
+      </div>
+
+      <!-- Stats -->
+      <div class="grid grid-cols-2 gap-3 mt-3">
+        <div class="stat-card">
+          <div class="text-xs text-gray-400 mb-1">ピーク感染者数</div>
+          <div id="peakI" class="text-xl font-bold text-red-300">-</div>
+        </div>
+        <div class="stat-card">
+          <div class="text-xs text-gray-400 mb-1">ピーク到達日</div>
+          <div id="peakDay" class="text-xl font-bold text-orange-300">-</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Controls -->
+    <div class="w-full lg:w-72 space-y-4">
+      <div class="bg-gray-900 rounded-xl p-4">
+        <div class="text-xs text-gray-400 font-semibold uppercase tracking-wide mb-3">シミュレーションパラメータ</div>
+
+        <div class="slider-row">
+          <label>R₀ 基本再生産数</label>
+          <input type="range" id="slR0" min="0.5" max="5" step="0.1" value="2.5" oninput="updateParam('R0')" aria-label="基本再生産数">
+          <span class="val" id="valR0">2.5</span>
+        </div>
+        <div class="slider-row">
+          <label>潜伏期間（日）</label>
+          <input type="range" id="slSigma" min="1" max="14" step="0.5" value="5" oninput="updateParam('sigma')" aria-label="潜伏期間">
+          <span class="val" id="valSigma">5.0</span>
+        </div>
+        <div class="slider-row">
+          <label>回復期間（日）</label>
+          <input type="range" id="slGamma" min="1" max="21" step="0.5" value="10" oninput="updateParam('gamma')" aria-label="回復期間">
+          <span class="val" id="valGamma">10.0</span>
+        </div>
+        <div class="slider-row">
+          <label>ワクチン接種率 (%)</label>
+          <input type="range" id="slVax" min="0" max="90" step="1" value="0" oninput="updateParam('vax')" aria-label="ワクチン接種率">
+          <span class="val" id="valVax">0%</span>
+        </div>
+        <div class="slider-row">
+          <label>初期感染者数</label>
+          <input type="range" id="slI0" min="1" max="100" step="1" value="10" oninput="updateParam('I0')" aria-label="初期感染者数">
+          <span class="val" id="valI0">10</span>
+        </div>
+
+        <button onclick="runSim()" class="w-full mt-3 py-2 bg-blue-700 hover:bg-blue-600 rounded font-medium text-sm" aria-label="シミュレーション実行">▶ シミュレーション実行</button>
+      </div>
+
+      <!-- Info panel -->
+      <div class="bg-gray-900 rounded-xl p-4">
+        <div class="text-xs text-gray-400 font-semibold uppercase tracking-wide mb-2">SEIR 微分方程式</div>
+        <div class="text-xs text-blue-200 font-mono space-y-1 leading-relaxed">
+          <div>dS/dt = -β·S·I/N</div>
+          <div>dE/dt = β·S·I/N - σ·E</div>
+          <div>dI/dt = σ·E - γ·I</div>
+          <div>dR/dt = γ·I</div>
+          <div class="text-gray-400 mt-2">β = R₀·γ（感染率）</div>
+          <div class="text-gray-400">σ = 1/潜伏期間</div>
+          <div class="text-gray-400">γ = 1/回復期間</div>
+        </div>
+      </div>
+
+      <div class="bg-gray-900 rounded-xl p-4">
+        <div class="text-xs text-gray-400 font-semibold uppercase tracking-wide mb-2">現在の計算値</div>
+        <div id="calcInfo" class="text-xs text-gray-300 space-y-1">-</div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+const N = 10000; // 人口
+const DAYS = 200;
+const DT = 0.1;
+
+let simParams = { R0: 2.5, sigma: 1/5, gamma: 1/10, vax: 0, I0: 10 };
+let simData = null;
+
+function updateParam(p) {
+  const els = {
+    R0:    { sl: 'slR0',    val: 'valR0',    fmt: v => v.toFixed(1) },
+    sigma: { sl: 'slSigma', val: 'valSigma', fmt: v => v.toFixed(1) },
+    gamma: { sl: 'slGamma', val: 'valGamma', fmt: v => v.toFixed(1) },
+    vax:   { sl: 'slVax',   val: 'valVax',   fmt: v => v.toFixed(0) + '%' },
+    I0:    { sl: 'slI0',    val: 'valI0',    fmt: v => v.toFixed(0) },
+  };
+  const e = els[p];
+  const raw = parseFloat(document.getElementById(e.sl).value);
+  document.getElementById(e.val).textContent = e.fmt(raw);
+
+  if (p === 'sigma') simParams.sigma = 1 / raw;
+  else if (p === 'gamma') simParams.gamma = 1 / raw;
+  else if (p === 'vax') simParams.vax = raw / 100;
+  else simParams[p] = raw;
+
+  saveSettings();
+  runSim();
+}
+
+function runSim() {
+  const { R0, sigma, gamma, vax, I0 } = simParams;
+  const beta = R0 * gamma;
+
+  let S = N * (1 - vax) - I0;
+  let E = 0;
+  let I = I0;
+  let R = N * vax;
+
+  const data = { S: [], E: [], I: [], R: [] };
+  let peakI = 0, peakDay = 0;
+
+  for (let t = 0; t <= DAYS; t += DT) {
+    data.S.push(S);
+    data.E.push(E);
+    data.I.push(I);
+    data.R.push(R);
+
+    if (I > peakI) { peakI = I; peakDay = t; }
+
+    const newE = beta * S * I / N;
+    const newI = sigma * E;
+    const newR = gamma * I;
+
+    S -= newE * DT;
+    E += (newE - newI) * DT;
+    I += (newI - newR) * DT;
+    R += newR * DT;
+
+    S = Math.max(0, S);
+    E = Math.max(0, E);
+    I = Math.max(0, I);
+    R = Math.max(0, R);
+  }
+
+  simData = { data, peakI, peakDay, N };
+
+  // Update stats
+  document.getElementById('peakI').textContent = Math.round(peakI).toLocaleString() + '人';
+  document.getElementById('peakDay').textContent = Math.round(peakDay) + '日目';
+  document.getElementById('legS').textContent = '最大' + Math.round(Math.max(...data.S.slice(0, 10))).toLocaleString();
+  document.getElementById('legE').textContent = '最大' + Math.round(Math.max(...data.E)).toLocaleString();
+  document.getElementById('legI').textContent = '最大' + Math.round(peakI).toLocaleString();
+  document.getElementById('legR').textContent = '最終' + Math.round(data.R[data.R.length - 1]).toLocaleString();
+
+  const sigmaDay = 1 / simParams.sigma;
+  const gammaDay = 1 / simParams.gamma;
+  document.getElementById('calcInfo').innerHTML =
+    `β = ${(R0 / gammaDay).toFixed(4)}<br>σ = 1/${sigmaDay.toFixed(1)} = ${simParams.sigma.toFixed(4)}<br>γ = 1/${gammaDay.toFixed(1)} = ${simParams.gamma.toFixed(4)}<br>実効R₀ = ${R0.toFixed(2)} × (1-${(simParams.vax*100).toFixed(0)}%) = ${(R0*(1-simParams.vax)).toFixed(2)}`;
+
+  drawGraph();
+}
+
+function drawGraph() {
+  if (!simData) return;
+  const W = canvas.width, H = canvas.height;
+  const PAD = { top: 20, right: 20, bottom: 40, left: 60 };
+  const gW = W - PAD.left - PAD.right;
+  const gH = H - PAD.top - PAD.bottom;
+
+  ctx.fillStyle = '#0d1117';
+  ctx.fillRect(0, 0, W, H);
+
+  const { data, N: pop } = simData;
+  const len = data.S.length;
+  const STEP = Math.ceil(len / (DAYS * 10)) || 1;
+
+  // Grid
+  ctx.strokeStyle = '#1e2a3a';
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const y = PAD.top + gH * i / 4;
+    ctx.beginPath(); ctx.moveTo(PAD.left, y); ctx.lineTo(PAD.left + gW, y); ctx.stroke();
+    ctx.fillStyle = '#4b5563'; ctx.font = '11px monospace';
+    ctx.fillText((pop * (1 - i/4) / 1000).toFixed(0) + 'k', PAD.left - 36, y + 4);
+  }
+  for (let d = 0; d <= DAYS; d += 20) {
+    const x = PAD.left + gW * d / DAYS;
+    ctx.beginPath(); ctx.moveTo(x, PAD.top); ctx.lineTo(x, PAD.top + gH); ctx.stroke();
+    ctx.fillStyle = '#4b5563'; ctx.font = '11px monospace';
+    ctx.fillText(d + 'd', x - 10, PAD.top + gH + 16);
+  }
+
+  // Curves
+  const curves = [
+    { key: 'S', color: '#60a5fa' },
+    { key: 'E', color: '#fbbf24' },
+    { key: 'I', color: '#f87171' },
+    { key: 'R', color: '#34d399' },
+  ];
+
+  for (const { key, color } of curves) {
+    ctx.beginPath();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2;
+    let first = true;
+    for (let i = 0; i < len; i += STEP) {
+      const x = PAD.left + gW * i / (len - 1);
+      const y = PAD.top + gH * (1 - data[key][i] / pop);
+      if (first) { ctx.moveTo(x, y); first = false; } else ctx.lineTo(x, y);
+    }
+    ctx.stroke();
+  }
+
+  // Axes labels
+  ctx.fillStyle = '#9ca3af'; ctx.font = '12px sans-serif';
+  ctx.fillText('人口', PAD.left - 50, PAD.top - 5);
+  ctx.fillText('日数', PAD.left + gW/2 - 10, H - 5);
+}
+
+function saveSettings() {
+  const raw = {
+    R0: simParams.R0,
+    sigmaDay: 1/simParams.sigma,
+    gammaDay: 1/simParams.gamma,
+    vax: simParams.vax * 100,
+    I0: simParams.I0
+  };
+  localStorage.setItem('seir_settings', JSON.stringify(raw));
+}
+
+function loadSettings() {
+  try {
+    const s = JSON.parse(localStorage.getItem('seir_settings') || '{}');
+    if (s.R0 !== undefined) {
+      document.getElementById('slR0').value = s.R0; simParams.R0 = s.R0;
+      document.getElementById('valR0').textContent = s.R0.toFixed(1);
+    }
+    if (s.sigmaDay !== undefined) {
+      document.getElementById('slSigma').value = s.sigmaDay; simParams.sigma = 1/s.sigmaDay;
+      document.getElementById('valSigma').textContent = s.sigmaDay.toFixed(1);
+    }
+    if (s.gammaDay !== undefined) {
+      document.getElementById('slGamma').value = s.gammaDay; simParams.gamma = 1/s.gammaDay;
+      document.getElementById('valGamma').textContent = s.gammaDay.toFixed(1);
+    }
+    if (s.vax !== undefined) {
+      document.getElementById('slVax').value = s.vax; simParams.vax = s.vax/100;
+      document.getElementById('valVax').textContent = s.vax.toFixed(0) + '%';
+    }
+    if (s.I0 !== undefined) {
+      document.getElementById('slI0').value = s.I0; simParams.I0 = s.I0;
+      document.getElementById('valI0').textContent = s.I0.toFixed(0);
+    }
+  } catch(e) {}
+}
+
+loadSettings();
+runSim();
+</script>
+</body>
+</html>
